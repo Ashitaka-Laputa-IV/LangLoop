@@ -1,9 +1,9 @@
-"""StateGraph construction: nodes + edges + cycle + checkpointing.
+"""StateGraph 构建：节点 + 边 + 循环 + 检查点。
 
-KEY CONCEPTS (#3 and #4 of the mental model):
-- Edges = the control flow. There are fixed ones (add_edge) and conditional ones (add_conditional_edges).
-- The conditional edge is what creates the CYCLE: it loops back from discriminator to generator.
-  That's what a linear LangChain chain CANNOT do. It's LangGraph's whole reason to exist.
+心智模型关键点（共 8 点中的第 3、4 点）：
+- 边 = 控制流。有固定的（add_edge），也有条件的（add_conditional_edges）。
+- 条件边正是创造 **循环** 的东西：它从判别器绕回生成器。
+  这是线性的 LangChain 链 **做不到** 的。这也是 LangGraph 存在的全部理由。
 """
 
 from __future__ import annotations
@@ -20,16 +20,16 @@ logger = logging.getLogger(__name__)
 
 
 def should_continue(state: GraphState) -> str:
-    """The DECISION function of the conditional edge. The brain of the loop.
+    """条件边的 **决策** 函数。即整个循环的大脑。
 
-    It looks at the State and returns a label ("end" or "generator"). LangGraph uses that
-    label to know which node to jump to. This replaces, declaratively, the
-    `if (score >= threshold || iteration >= max) break;` that in Barto-MCP lived buried
-    inside a `while`.
+    它查看 State 并返回一个标签（"end" 或 "generator"）。LangGraph 用这个
+    标签来判断该跳转到哪个节点。它以声明式的方式，替代了在 Barto-MCP 里
+    埋在某个 `while` 之中的那句
+    `if (score >= threshold || iteration >= max) break;`。
 
-    Two stop conditions (the second is the spec's anti-infinite-loop guard):
-      1. score >= threshold  -> the draft is already good enough.
-      2. iteration >= max_iterations -> we ran out of attempts; stop anyway.
+    两个停止条件（第二个是规范里的防无限循环守卫）：
+      1. score >= threshold  -> 草稿已经足够好。
+      2. iteration >= max_iterations -> 尝试次数用尽；无论如何都停止。
     """
     if state.score >= state.threshold:
         logger.info("[router] score %d >= threshold %d -> END", state.score, state.threshold)
@@ -48,44 +48,44 @@ def should_continue(state: GraphState) -> str:
 
 
 def build_graph():
-    """Build and compile the graph. Returns a runnable app (.invoke / .stream)."""
+    """构建并编译图。返回一个可运行的应用（.invoke / .stream）。"""
 
-    # 1) Create the graph declaring WHICH state schema it uses. This lets LangGraph know
-    #    how to hydrate/validate the State at each node (it coerces it to GraphState).
+    # 1) 创建图，并声明它使用哪个状态 schema。这让 LangGraph 知道
+    #    在每一步如何填充/校验 State（它会把它强制转换为 GraphState）。
     workflow = StateGraph(GraphState)
 
-    # 2) Register the nodes. Logical name -> function. (spec's add_node)
+    # 2) 注册节点。逻辑名 -> 函数。（规范中的 add_node）
     workflow.add_node("generator", generator_node)
     workflow.add_node("discriminator", discriminator_node)
 
-    # 3) Entry point: where the graph starts. (spec's set_entry_point)
+    # 3) 入口点：图从哪里开始。（规范中的 set_entry_point）
     workflow.set_entry_point("generator")
 
-    # 4) FIXED edge: after the generator we ALWAYS go to the discriminator.
-    #    There's no decision to make here: you generated -> you get evaluated.
+    # 4) 固定边：生成器之后我们 **总是** 去判别器。
+    #    这里没有需要做的决策：你生成了 -> 你就接受评估。
     workflow.add_edge("generator", "discriminator")
 
-    # 5) CONDITIONAL edge: the cycle. (spec's add_conditional_edges)
-    #    After the discriminator we run should_continue(state). Depending on what it returns:
-    #      "generator" -> generate again (CLOSES THE CYCLE)
-    #      "end"       -> we're done
-    #    The third argument is the "map": label -> actual destination.
+    # 5) 条件边：循环所在。（规范中的 add_conditional_edges）
+    #    判别器之后我们运行 should_continue(state)。根据它的返回值：
+    #      "generator" -> 再生成一次（闭合循环）
+    #      "end"       -> 我们完成了
+    #    第三个参数是「映射」：标签 -> 实际的目标节点。
     workflow.add_conditional_edges(
         "discriminator",
         should_continue,
         {
-            "generator": "generator",  # <- this loop-back arrow is the CYCLE
-            "end": END,                # END is LangGraph's special terminal node
+            "generator": "generator",  # <- 这条回指的箭头就是循环
+            "end": END,                # END 是 LangGraph 特殊的终止节点
         },
     )
 
-    # 6) Checkpointing (spec requirement): MemorySaver stores a snapshot of the State
-    #    after EVERY node, in memory, indexed by thread_id. This gives you:
-    #      - state persistence between steps
-    #      - the ability to resume / inspect the run history
-    #      - the foundation for human-in-the-loop and time-travel
-    #    (In production you'd use SqliteSaver/PostgresSaver; MemorySaver is for demo/tests.)
+    # 6) 检查点（规范要求）：MemorySaver 把 **每个节点执行后** 的状态快照
+    #    保存在内存中，并按 thread_id 索引。它为你带来：
+    #      - 各步骤之间的状态持久化
+    #      - 恢复 / 查看运行历史的能力
+    #      - 人在回路与时间旅行的基石
+    #    （生产环境你会使用 SqliteSaver/PostgresSaver；MemorySaver 用于演示和测试。）
     checkpointer = MemorySaver()
 
-    # 7) compile() freezes the topology and gives us the runnable app.
+    # 7) compile() 冻结拓扑结构，并交给我们这个可运行的应用。
     return workflow.compile(checkpointer=checkpointer)

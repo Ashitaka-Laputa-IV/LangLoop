@@ -1,9 +1,9 @@
-"""The graph nodes: generator and discriminator.
+"""图的节点：生成器与判别器。
 
-KEY CONCEPT (#2 of the mental model):
-A node is JUST a function `(state) -> dict`. It receives the whole State, does its work,
-and returns a dictionary with the fields it wants to update. LangGraph merges that dict
-into the State. You don't return the whole State: you return the PATCH.
+心智模型关键点（共 8 点中的第 2 点）：
+节点 **仅仅** 是一个函数 `(state) -> dict`。它收到完整的 State，完成自己的工作，
+并返回一个包含它想要更新的字段的字典。LangGraph 把这个字典合并进 State。
+你不需要返回整个 State：你返回的是 **补丁（PATCH）**。
 """
 
 from __future__ import annotations
@@ -20,63 +20,63 @@ logger = logging.getLogger(__name__)
 
 
 def _make_llm() -> ChatAnthropic:
-    """Build the Claude chat model.
+    """构建 Claude 聊天模型。
 
-    Why a function and not a module-level constant: so we read GD_MODEL AFTER main.py has
-    run load_dotenv(). If we instantiated it at import time, the .env wouldn't be loaded yet.
+    为什么用函数而不是模块级常量：为了让我们在 main.py 运行完 load_dotenv()
+    之后 **再** 读取 GD_MODEL。如果在导入时就实例化它，.env 还没被加载。
     """
     model = os.getenv("GD_MODEL", "claude-sonnet-4-6")
-    # A medium-high temperature in the generator favors variety across iterations;
-    # here we use a middle value that works for both nodes.
+    # 生成器使用中等偏高的温度，有利于各轮迭代之间产生多样性；
+    # 这里取一个对两个节点都适用的中间值。
     return ChatAnthropic(model=model, temperature=0.7, max_tokens=1024)
 
 
 # ---------------------------------------------------------------------------
-# NODE 1: GENERATOR
+# 节点 1：生成器（GENERATOR）
 # ---------------------------------------------------------------------------
 def generator_node(state: GraphState) -> dict:
-    """Generate (or IMPROVE) the draft.
+    """生成（或 **改进**）草稿。
 
-    - Iteration 1 (no feedback yet): generate from scratch from the task.
-    - Following iterations: take the discriminator's feedback and IMPROVE the draft.
+    - 第 1 轮（还没有反馈）：根据任务从零生成。
+    - 后续轮次：采纳判别器的反馈，对草稿进行 **改进**。
 
-    This "take feedback and generate again" is exactly the left-hand side of your Ralph
-    Loop in Barto-MCP. The difference: here there's no `while`, the graph orchestrates it
-    via the conditional edge (see graph.py).
+    这种「采纳反馈再重新生成」正是你在 Barto-MCP 的 Ralph Loop 中看到的
+    左半部分。区别在于：这里没有 `while`，循环由图通过条件边来编排
+    （见 graph.py）。
     """
     llm = _make_llm()
     next_iteration = state.iteration + 1
 
     system = SystemMessage(
         content=(
-            "You are an expert writer. Produce clear, precise, well-structured content. "
-            "Return ONLY the requested content, with no preamble or meta-commentary."
+            "你是一位专业的写作者。请产出清晰、准确、结构严谨的内容。"
+            "只返回所要求的内容本身，不要任何开场白或额外的元评论。"
         )
     )
 
     if state.feedback:
-        # There is feedback from a previous round -> IMPROVE mode.
+        # 上一轮有反馈 -> 进入「改进」模式。
         human = HumanMessage(
             content=(
-                f"Task: {state.task}\n\n"
-                f"Your previous draft was:\n{state.draft}\n\n"
-                f"A reviewer scored it {state.score}/100 with this feedback:\n{state.feedback}\n\n"
-                "Rewrite the content applying the feedback to raise the quality."
+                f"任务：{state.task}\n\n"
+                f"你上一版草稿是：\n{state.draft}\n\n"
+                f"一位评审给它打了 {state.score}/100 分，并给出以下反馈：\n{state.feedback}\n\n"
+                "请根据反馈改写内容，以提升质量。"
             )
         )
         mode = "improve"
     else:
-        # First pass -> generate from scratch.
-        human = HumanMessage(content=f"Task: {state.task}\n\nWrite the requested content.")
+        # 第一轮 -> 从零生成。
+        human = HumanMessage(content=f"任务：{state.task}\n\n请撰写所要求的内容。")
         mode = "generate"
 
     response = llm.invoke([system, human])
     draft = response.content if isinstance(response.content, str) else str(response.content)
 
-    # Log the transition (spec requirement): which node ran + on which iteration.
+    # 记录这次状态转移（规范要求）：哪个节点运行了 + 在第几轮。
     logger.info("[generator] mode=%s iteration=%d -> draft of %d chars", mode, next_iteration, len(draft))
 
-    # Return the PATCH. We don't touch score/feedback here: that's the discriminator's job.
+    # 返回补丁。这里不碰 score/feedback：那是判别器的工作。
     return {
         "draft": draft,
         "iteration": next_iteration,
@@ -84,32 +84,32 @@ def generator_node(state: GraphState) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# NODE 2: DISCRIMINATOR
+# 节点 2：判别器（DISCRIMINATOR）
 # ---------------------------------------------------------------------------
 def discriminator_node(state: GraphState) -> dict:
-    """Evaluate the draft and return a STRUCTURED score + feedback.
+    """评估草稿，并返回一个 **结构化** 的分数 + 反馈。
 
-    Here's the hard requirement: with_structured_output(Evaluation). The LLM is forced to
-    return a valid Evaluation object (score 0-100 + feedback), not a loose string. In
-    Barto-MCP you parsed this by hand; here the framework guarantees it.
+    这里的硬性要求是：with_structured_output(Evaluation)。LLM 被强制返回
+    一个合法的 Evaluation 对象（0-100 的分数 + 反馈），而不是一段松散的文本。
+    在 Barto-MCP 里你是手工解析的；在这里由框架来保证。
     """
     llm = _make_llm()
-    # .with_structured_output() wraps the model: instead of text, it returns an instance
-    # of Evaluation (it uses Anthropic's tool-calling under the hood).
+    # .with_structured_output() 包裹了模型：它不再返回文本，而是返回一个
+    # Evaluation 的实例（底层使用了 Anthropic 的工具调用能力）。
     evaluator = llm.with_structured_output(Evaluation)
 
     system = SystemMessage(
         content=(
-            "You are a demanding but fair quality reviewer. You score content from 0 to 100 "
-            "based on clarity, accuracy, structure, and how well it fulfills the requested task. "
-            "Be concrete in your feedback: say WHAT to improve, not generalities."
+            "你是一位要求严格但公正的质检评审。请根据清晰度、准确性、结构，"
+            "以及是否很好地完成了所要求的任务，给内容打 0 到 100 分。"
+            "反馈要具体：指明要改进什么，而不是泛泛而谈。"
         )
     )
     human = HumanMessage(
         content=(
-            f"Original task: {state.task}\n\n"
-            f"Content to evaluate:\n{state.draft}\n\n"
-            "Score it from 0 to 100 and give actionable feedback."
+            f"原始任务：{state.task}\n\n"
+            f"待评估内容：\n{state.draft}\n\n"
+            "请给它打 0 到 100 分，并给出可操作的反馈。"
         )
     )
 
@@ -122,7 +122,7 @@ def discriminator_node(state: GraphState) -> dict:
         state.threshold,
     )
 
-    # Accumulate this round's snapshot into history (read + append + return new list).
+    # 把本轮的快照累积进 history（读取 + 追加 + 返回新列表）。
     new_history = state.history + [
         {
             "iteration": state.iteration,

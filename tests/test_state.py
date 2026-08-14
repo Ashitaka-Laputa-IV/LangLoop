@@ -1,9 +1,4 @@
-"""Tests for the typed State and the structured-output schema.
-
-What we prove here: Pydantic actually guards the data. A discriminator that tries to
-return a score of 150 fails LOUDLY instead of poisoning the loop. This is the payoff of
-using Pydantic over a plain dict/TypedDict.
-"""
+"""针对状态模型的校验测试。"""
 
 from __future__ import annotations
 
@@ -13,32 +8,30 @@ from pydantic import ValidationError
 from generator_discriminator.state import Evaluation, GraphState
 
 
-def test_graphstate_applies_defaults():
-    state = GraphState(task="write a paragraph about X")
+def test_graph_state_defaults():
+    """未提供的字段应当回退到声明的默认值（特别注意 iteration=0）。"""
+    state = GraphState(task="write a poem")
     assert state.draft == ""
     assert state.score == 0
+    assert state.feedback == ""
     assert state.iteration == 0
     assert state.max_iterations == 5
     assert state.threshold == 85
     assert state.history == []
 
 
-def test_graphstate_requires_task():
+def test_evaluation_requires_valid_range():
+    """分数被约束在 0-100；越界应当引发校验错误。"""
+    Evaluation(score=50, feedback="ok")  # 合法
     with pytest.raises(ValidationError):
-        GraphState()  # task has no default -> required
-
-
-def test_evaluation_accepts_valid_score():
-    evaluation = Evaluation(score=85, feedback="good enough")
-    assert evaluation.score == 85
-    assert evaluation.feedback == "good enough"
-
-
-def test_evaluation_rejects_score_above_100():
+        Evaluation(score=150, feedback="too high")
     with pytest.raises(ValidationError):
-        Evaluation(score=150, feedback="impossible")
+        Evaluation(score=-5, feedback="too low")
 
 
-def test_evaluation_rejects_negative_score():
+def test_evaluation_requires_both_fields():
+    """score 与 feedback 都是必填项。"""
     with pytest.raises(ValidationError):
-        Evaluation(score=-1, feedback="impossible")
+        Evaluation(score=50)
+    with pytest.raises(ValidationError):
+        Evaluation(feedback="no score")

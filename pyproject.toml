@@ -1,26 +1,26 @@
 [project]
 name = "langgraph-generator-discriminator"
 version = "0.1.0"
-description = "Generator-Discriminator (Ralph Loop) reimplemented in LangGraph"
+description = "用 LangGraph 重新实现的生成器-判别器（Ralph Loop）模式"
 readme = "README.md"
-# Spec requirement: Python 3.12. uv resolves the interpreter for us.
+# 规范要求：Python 3.12。uv 会为我们解析解释器。
 requires-python = ">=3.12"
 dependencies = [
-    # The graph engine: StateGraph, conditional edges, checkpointing.
+    # 图引擎：StateGraph、条件边、检查点。
     "langgraph>=0.2.0",
-    # Claude provider as an idiomatic chat model (supports with_structured_output).
+    # 作为惯用聊天模型的 Claude 提供方（支持 with_structured_output）。
     "langchain-anthropic>=0.3.0",
-    # LangChain base types (messages, prompts). langgraph pulls it in anyway, but we
-    # declare it explicitly so we don't depend on a transitive.
+    # LangChain 基础类型（消息、提示词）。langgraph 反正也会把它带进来，但
+    # 我们显式声明，以避免依赖某个传递依赖。
     "langchain-core>=0.3.0",
-    # Typed State and the discriminator's structured output.
+    # 类型化的 State 以及判别器的结构化输出。
     "pydantic>=2.0",
-    # Loads ANTHROPIC_API_KEY from .env without polluting the global environment.
+    # 从 .env 加载 ANTHROPIC_API_KEY，且不污染全局环境。
     "python-dotenv>=1.0",
 ]
 
 [project.scripts]
-# Lets you run the demo with `uv run gd-loop` besides `uv run python -m ...`.
+# 除了 `uv run python -m ...` 之外，也让你能用 `uv run gd-loop` 运行演示。
 gd-loop = "generator_discriminator.main:main"
 
 [build-system]
@@ -36,9 +36,8 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-# `src` makes the package importable straight from source, independent of the editable
-# install (which is fragile with a src/ layout). `tests` makes the shared fakes
-# (tests/fakes.py) importable as `fakes`.
+# `src` 让包可以直接从源码导入，而不依赖可编辑安装（在 src/ 布局下这种安装很脆弱）。
+# `tests` 让共享的测试替身（tests/fakes.py）能以 `fakes` 的形式被导入。
 testpaths = ["tests"]
 pythonpath = ["src", "tests"]
 addopts = "-v"

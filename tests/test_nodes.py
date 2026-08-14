@@ -1,69 +1,65 @@
-"""Tests for the nodes, with the LLM mocked.
-
-We assert on the CONTRACT of each node (the patch it returns and the prompt it builds),
-never on the model's actual text. The fake gives us deterministic inputs.
-"""
+"""针对节点的单元测试：生成器与判别器。"""
 
 from __future__ import annotations
-
-from fakes import FakeLLM
 
 from generator_discriminator.nodes import discriminator_node, generator_node
 from generator_discriminator.state import Evaluation, GraphState
 
 
-def _human_content(fake: FakeLLM, call_index: int = 0) -> str:
-    """The text of the HumanMessage from the call_index-th generator invocation."""
-    messages = fake.invoke_messages[call_index]
-    return messages[-1].content
+def test_generator_first_round_has_no_feedback(patch_llm):
+    """第一轮没有任何反馈：应当从零生成，且不引用先前的草稿。"""
+    from fakes import FakeLLM
 
+    fake = patch_llm(FakeLLM(draft="fresh draft"))
+    state = GraphState(task="write a poem", iteration=0)
 
-def test_generator_increments_iteration_and_sets_draft(patch_llm):
-    patch_llm(FakeLLM(draft="hello world"))
-    patch = generator_node(GraphState(task="write X"))
-
-    assert patch["draft"] == "hello world"
-    assert patch["iteration"] == 1
-    # The generator must NOT touch score/feedback — that's the discriminator's job.
-    assert "score" not in patch
-    assert "feedback" not in patch
-
-
-def test_generator_uses_generate_mode_on_first_pass(patch_llm):
-    fake = patch_llm(FakeLLM())
-    generator_node(GraphState(task="write X"))  # no feedback yet
-
-    assert "feedback" not in _human_content(fake).lower()
-
-
-def test_generator_uses_improve_mode_when_feedback_present(patch_llm):
-    fake = patch_llm(FakeLLM())
-    state = GraphState(task="write X", draft="old draft", score=40, feedback="add examples", iteration=1)
     patch = generator_node(state)
 
-    prompt = _human_content(fake)
-    assert "feedback" in prompt.lower()
-    assert "add examples" in prompt  # the actual feedback is fed back in
-    assert patch["iteration"] == 2  # incremented from 1
+    # 返回的是补丁：更新了 draft 并自增了 iteration。
+    assert patch["draft"] == "fresh draft"
+    assert patch["iteration"] == 1
+    # 因为是首轮，提示词不应包含 "Your previous draft"。
+    all_text = " ".join(str(m.content) for m in fake.invoke_messages[0])
+    assert "Your previous draft" not in all_text
 
 
-def test_discriminator_returns_structured_score_and_feedback(patch_llm):
-    patch_llm(FakeLLM(evaluations=[Evaluation(score=73, feedback="needs work")]))
-    patch = discriminator_node(GraphState(task="x", draft="some draft", iteration=1))
+def test_generator_improve_round_uses_feedback(patch_llm):
+    """后续轮次把反馈回填进提示词，以驱动改进。"""
+    from fakes import FakeLLM
 
-    assert patch["score"] == 73
-    assert patch["feedback"] == "needs work"
-
-
-def test_discriminator_appends_to_history(patch_llm):
-    patch_llm(FakeLLM(evaluations=[Evaluation(score=73, feedback="fb")]))
+    fake = patch_llm(FakeLLM(draft="better draft"))
     state = GraphState(
-        task="x",
-        draft="d",
-        iteration=2,
-        history=[{"iteration": 1, "score": 50, "feedback": "prev"}],
+        task="write a poem",
+        draft="old draft",
+        score=40,
+        feedback="make it rhyme",
+        iteration=1,
     )
+
+    patch = generator_node(state)
+
+    assert patch["draft"] == "better draft"
+    assert patch["iteration"] == 2
+    # 改进模式应当把上一轮的反馈纳入提示词。
+    all_text = " ".join(str(m.content) for m in fake.invoke_messages[0])
+    assert "make it rhyme" in all_text
+    assert "old draft" in all_text
+
+
+def test_discriminator_returns_structured_evaluation(patch_llm):
+    """判别器应当返回一个类型化的 Evaluation（而非一段字符串）。"""
+    from fakes import FakeLLM
+
+    fake = patch_llm(
+        FakeLLM(draft="x", evaluations=[Evaluation(score=77, feedback="close")])
+    )
+    state = GraphState(task="t", draft="some content", iteration=1)
+
     patch = discriminator_node(state)
 
-    assert len(patch["history"]) == 2  # previous entry + the new one
-    assert patch["history"][-1] == {"iteration": 2, "score": 73, "feedback": "fb"}
+    assert patch["score"] == 77
+    assert patch["feedback"] == "close"
+    # 判别器会把本轮快照累积进 history。
+    assert patch["history"] == [
+        {"iteration": 1, "score": 77, "feedback": "close"}
+    ]

@@ -1,8 +1,8 @@
-"""Shared pytest fixtures.
+"""共享的 pytest fixtures。
 
-The key fixture is `patch_llm`: it swaps the real `_make_llm()` in the nodes module for a
-FakeLLM. Because the nodes call `_make_llm()` by name at runtime, monkeypatching the module
-attribute is enough — no need to touch ChatAnthropic directly.
+关键的 fixture 是 `patch_llm`：它把 nodes 模块里真正的 `_make_llm()` 替换成
+一个 FakeLLM。因为节点在运行时会按名字调用 `_make_llm()`，所以只需对模块属性
+打猴子补丁即可——不需要直接去动 ChatAnthropic。
 """
 
 from __future__ import annotations
@@ -13,13 +13,13 @@ from fakes import FakeLLM
 
 @pytest.fixture
 def patch_llm(monkeypatch):
-    """Return a helper that installs a FakeLLM and hands it back for assertions.
+    """返回一个助手函数，它安装一个 FakeLLM 并把它交回来供断言使用。
 
-    Usage:
+    用法：
         fake = patch_llm(FakeLLM(evaluations=[...]))
 
-    We patch `_make_llm` to return THE SAME fake on every call, so its internal counters
-    persist across all generator/discriminator invocations within one graph run.
+    我们把 `_make_llm` 打补丁为每次调用都返回 **同一个** fake，这样它的内部计数器
+    就能在一次图运行内的所有生成器/判别器调用之间持续存在。
     """
 
     def _install(fake: FakeLLM) -> FakeLLM:
